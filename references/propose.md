@@ -151,7 +151,7 @@ analyze 完成后，展示结果并自动衔接下一步：
 <为什么做这个变更？解决什么问题/抓住什么机会。1-2 段，指向具体痛点或需求来源>
 
 ## Scope
-<这个变更覆盖什么。列具体能力/模块/行为。与 Non-Goals 对应>
+<这个变更覆盖什么。列具体能力/模块/行为。与 Non-Goals 对应。排除项及理由，与 Deferred 并为决策记忆，重开 change 时原样保留>
 
 ## Non-Goals
 <明确不做什么。防止范围蔓延。每条写明为什么排除>
@@ -202,10 +202,9 @@ tasks.md 用 **任务编写标准** 的 5 元素格式，按执行顺序列出�
 - [ ] [T001] [P0] <描述，含文件路径>
 - [ ] [T002] [P1] <描述，含文件路径>
 ...
-
-## Phase N: Convergence
-<仅由 /specmark converge 追加，propose 不写本节>
 ```
+
+`## Phase N: Convergence` 段由 `/specmark converge` 在收敛阶段追加到 tasks.md 末尾（格式见 [converge.md](converge.md)），**propose 不写该节** —— 骨架里不出现这一段，避免空占位段泄漏进产物。
 
 ### specs/ 骨架（长程变更）
 
