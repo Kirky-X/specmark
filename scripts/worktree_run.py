@@ -204,7 +204,9 @@ def reconcile(root, common, args):
                   else "review_unexpected_assignment" if t["task"] in unexpected else actions[t["status"]]}
                  for t in evidence]
     checklist.extend({"task": task, "next": "collect_missing_worker_run"} for task in missing)
-    ready = bool(evidence) and not any((duplicates, unresolved, missing, unexpected, dirty)) and all(
+    if not scope:
+        checklist.append({"next": "declare_expected_tasks"})
+    ready = bool(scope and evidence) and not any((duplicates, unresolved, missing, unexpected, dirty)) and all(
         item["status"] == "integrated" for item in evidence
     )
     return {"change": args.change, "integration_revision": head, "ready_for_final_verification": ready,

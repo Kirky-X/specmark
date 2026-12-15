@@ -63,7 +63,12 @@ class WorktreeRunTest(unittest.TestCase):
         report = self.run_cli(self.root, *cmd, code=1)
         self.assertEqual([x["status"] for x in report["tasks"]], ["not_integrated"] * 2)
         self.git(self.root, "merge", "-q", "--no-edit", "a", "b")
-        self.assertTrue(self.run_cli(self.root, *cmd)["ready_for_final_verification"])
+        incomplete = self.run_cli(self.root, *cmd, code=1)
+        self.assertFalse(incomplete["scope_checked"])
+        self.assertFalse(incomplete["ready_for_final_verification"])
+        self.assertEqual(incomplete["handoff"][-1]["next"], "declare_expected_tasks")
+        self.assertTrue(self.run_cli(self.root, *cmd, "--expect-task", "T001",
+                                     "--expect-task", "T002")["ready_for_final_verification"])
 
     def test_handoff_catches_missing_workers_and_dirty_integration(self):
         a, b = self.workers
