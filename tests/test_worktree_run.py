@@ -65,6 +65,22 @@ class WorktreeRunTest(unittest.TestCase):
         self.git(self.root, "merge", "-q", "--no-edit", "a", "b")
         self.assertTrue(self.run_cli(self.root, *cmd)["ready_for_final_verification"])
 
+    def test_handoff_catches_missing_workers_and_dirty_integration(self):
+        a, b = self.workers
+        self.checkpoint(a, "T001", "alpha")
+        self.checkpoint(b, "T002", "beta")
+        self.git(self.root, "merge", "-q", "--no-edit", "a", "b")
+        cmd = ("reconcile", "demo", "--worker", str(a), "run")
+        expected = ("--expect-task", "T001", "--expect-task", "T002")
+        report = self.run_cli(self.root, *cmd, *expected, code=1)
+        self.assertEqual(report["missing_tasks"], ["T002"])
+        self.assertEqual([r["next"] for r in report["handoff"]],
+                         ["verify_on_integration_revision", "collect_missing_worker_run"])
+        full = (*cmd, "--worker", str(b), "run", *expected)
+        self.assertTrue(self.run_cli(self.root, *full)["ready_for_final_verification"])
+        (self.root / "alpha").write_text("uncommitted", encoding="utf-8")
+        self.assertTrue(self.run_cli(self.root, *full, code=1)["integration_dirty"])
+
     def test_resume_refuses_drift_and_keeps_frozen_description(self):
         a, _ = self.workers
         self.run_cli(a, "start", "demo", "run", "--task", "T001")

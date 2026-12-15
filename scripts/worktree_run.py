@@ -116,6 +116,11 @@ def summarize(state, report):
             "plan_drift": drift, "can_resume": not drift}
 
 
+def dirty_code(root):
+    return bool(git(root, "status", "--porcelain", "--untracked-files=normal",
+                    "--", ".", ":(exclude)specmark/**"))
+
+
 def record(root, directory, args):
     read(directory, root, args.run)
     fd = acquire_lock(directory / "write.lock")
@@ -128,8 +133,7 @@ def record(root, directory, args):
             raise ValueError("实际验证命令和结果不可为空")
         revision = git(root, "rev-parse", "HEAD")
         if args.result == "pass" and (not ancestor(root, state["base_revision"], revision)
-                or git(root, "status", "--porcelain", "--untracked-files=normal",
-                       "--", ".", ":(exclude)specmark/**")):
+                or dirty_code(root)):
             raise ValueError("通过记录需要基于启动版本的干净代码提交（允许规格目录有变更）")
         entry = {"result": args.result, "command": args.command, "output": args.output, "revision": revision}
         old = state["checkpoints"].get(args.task)
@@ -146,6 +150,9 @@ def record(root, directory, args):
 def reconcile(root, common, args):
     report = plan_report(change_dir(root, args.change), root)
     head = git(root, "rev-parse", "HEAD")
+    scope = set(args.expect_task)
+    if len(scope) != len(args.expect_task) or scope - set(report.get("fingerprints", {})):
+        raise ValueError("--expect-task 含重复或不存在的任务")
     ids, evidence, owners = Counter(), [], defaultdict(set)
     seen = set()
     for where, run in args.worker:
@@ -182,12 +189,29 @@ def reconcile(root, common, args):
     if unknown_reviews:
         raise ValueError("传入了并非实际重叠的路径：" + ", ".join(sorted(unknown_reviews)))
     unresolved = sorted(set(overlaps) - set(args.reviewed_overlap))
-    ready = bool(evidence) and not duplicates and not unresolved and all(
+    missing = sorted(scope - ids.keys())
+    unexpected = sorted(ids.keys() - scope) if scope else []
+    dirty = dirty_code(root)
+    actions = {
+        "integrated": "verify_on_integration_revision",
+        "not_integrated": "integrate_worker_commit",
+        "stale_spec": "replan_for_current_spec",
+        "pending": "resume_worker",
+        "failed": "fix_and_retest_worker",
+    }
+    checklist = [{"task": t["task"], "run": t["run"], "worker": t["worktree"],
+                  "next": "resolve_duplicate_assignment" if t["task"] in duplicates
+                  else "review_unexpected_assignment" if t["task"] in unexpected else actions[t["status"]]}
+                 for t in evidence]
+    checklist.extend({"task": task, "next": "collect_missing_worker_run"} for task in missing)
+    ready = bool(evidence) and not any((duplicates, unresolved, missing, unexpected, dirty)) and all(
         item["status"] == "integrated" for item in evidence
     )
     return {"change": args.change, "integration_revision": head, "ready_for_final_verification": ready,
             "tasks": evidence, "duplicate_tasks": duplicates, "overlapping_files": overlaps,
-            "unresolved_overlaps": unresolved, "reviewed_overlaps": sorted(set(args.reviewed_overlap))}
+            "unresolved_overlaps": unresolved, "reviewed_overlaps": sorted(set(args.reviewed_overlap)),
+            "scope_checked": bool(scope), "missing_tasks": missing, "unexpected_tasks": unexpected,
+            "integration_dirty": dirty, "handoff": checklist}
 
 
 def main():
@@ -208,6 +232,8 @@ def main():
     audit = sub.add_parser("reconcile")
     audit.add_argument("change")
     audit.add_argument("--worker", nargs=2, metavar=("WORKTREE", "RUN"), action="append", required=True)
+    audit.add_argument("--expect-task", action="append", default=[], metavar="TASK",
+                       help="声明本批次应对账的任务，可重复传入不同任务 ID")
     audit.add_argument("--reviewed-overlap", action="append", default=[], metavar="PATH",
                        help="协调者审阅并解决后，明确标记一个真实重叠路径，仍须运行最终验收")
     args = parser.parse_args()
