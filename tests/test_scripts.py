@@ -176,6 +176,79 @@ class StatusTest(WorkspaceCase):
         self.assertEqual(r.returncode, 2)
 
 
+class PlanGateTest(WorkspaceCase):
+    def write_plan(self, config, tasks, spec=None):
+        path = self.root / "specmark/changes/parallel"
+        if not path.exists():
+            self.make_change("parallel")
+        (path / "tasks.md").write_text(tasks + "\n~~~specmark-plan\n" + json.dumps(config) + "\n~~~\n", encoding="utf-8")
+        if spec is not None:
+            (path / "rules.md").write_text(spec, encoding="utf-8")
+
+    def plan(self):
+        result = self.run_sh("check_phase.sh", "plan", "parallel", "--json")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_parallel_scopes_and_dependencies(self):
+        self.write_plan({"tasks": {
+            "T001": {"writes": ["src/auth"]},
+            "T002": {"writes": ["src/auth/token.py"]},
+            "T003": {"writes": ["src/report.py"]},
+            "T004": {"depends_on": ["T001"], "writes": ["src/other.py"]},
+        }}, "".join(f"- [ ] [T{i:03}] [P0] task {i}\n" for i in range(1, 6)))
+        report = self.plan()
+        self.assertEqual(report["ready_now_groups"], [["T001", "T003"], ["T002"]])
+        self.assertEqual(report["conflicts"], [["T001", "T002"]])
+        self.assertEqual(report["waiting"], {"T004": ["T001"]})
+        self.assertEqual(report["manual_scope"], ["T005"])
+
+    def test_invalid_cycle_and_scope(self):
+        for meta in ({"T001": {"depends_on": ["T002"]}, "T002": {"depends_on": ["T001"]}},
+                     {"T001": {"writes": ["../other"]}},
+                     {"T001": {"depends_on": ["T999"]}}):
+            self.write_plan({"tasks": meta}, "- [ ] [T001] a\n- [ ] [T002] b\n")
+            result = self.run_sh("check_phase.sh", "plan", "parallel", "--json")
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stdout)["error_code"], "invalid_plan")
+
+    def test_same_revision_gate_and_selective_revision(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test",
+                        "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false",
+                        "commit", "--allow-empty", "-qm", "baseline"], check=True)
+        rev = subprocess.check_output(["git", "-C", str(self.root), "rev-parse", "HEAD"], text=True).strip()
+        def required(anchor, depends=None):
+            return dict(require_evidence=True, inputs=["rules.md#" + anchor], depends_on=depends or [])
+        cfg = {"candidate": rev, "tasks": {
+            "T001": required("R-test-001"), "T002": required("R-test-002"),
+            "T003": required("R-test-003", ["T001"]),
+        }}
+        tasks = "- [x] [T001] a\n- [x] [T002] b\n- [x] [T003] c"
+        spec = "# Spec — test\n\n## Requirements\n\n### R-test-001: old\nA\n\n### R-test-002: unchanged\nB\n\n### R-test-003: continuation\nC"
+        self.write_plan(cfg, tasks, spec)
+        fingerprints = self.plan()["fingerprints"]
+        result = self.run_sh("archive_change.sh", "parallel", "--dry-run", "--allow-unfinished")
+        self.assertEqual(json.loads(result.stdout)["error_code"], "acceptance_pending")
+        for tid in cfg["tasks"]:
+            cfg["tasks"][tid]["evidence"] = dict(command="check", output="passed", result="pass",
+                                                 revision=rev, fingerprint=fingerprints[tid])
+        self.write_plan(cfg, tasks)
+        self.assertTrue(self.plan()["ready"])
+        self.assertEqual(self.run_sh("archive_change.sh", "parallel", "--dry-run").returncode, 0)
+        cfg["tasks"]["T002"]["evidence"]["revision"] = "a" * 40
+        self.write_plan(cfg, tasks)
+        self.assertEqual(self.plan()["evidence"]["T002"], "wrong_revision")
+        cfg["tasks"]["T002"]["evidence"]["revision"] = rev
+        self.write_plan(cfg, tasks, spec.replace("old", "new"))
+        report = self.plan()
+        self.assertEqual(report["impacted"], ["T001", "T003"])
+        self.assertEqual(report["evidence"]["T002"], "pass")
+        cfg["tasks"]["T001"]["evidence"]["fingerprint"] = report["fingerprints"]["T001"]
+        self.write_plan(cfg, tasks)
+        self.assertEqual(self.plan()["evidence"]["T003"], "stale_spec")
+
+
 class ArchiveRestoreTest(WorkspaceCase):
     def _full_change(self, name="demo"):
         self.make_change(name, specs={"auth-core": DELTA_SPEC})
@@ -196,6 +269,15 @@ class ArchiveRestoreTest(WorkspaceCase):
             json.loads((REPO / "skill.json").read_text(encoding="utf-8"))["version"],
         )
         self.assertFalse((self.root / "specmark/changes/demo").exists())
+
+    def test_invalid_sync_is_rejected_in_preview_and_archive(self):
+        self.make_change("demo", specs={"auth-core": DELTA_SPEC.replace("## Requirements", "## DEPRECATED Requirements")})
+        for flags in (("--sync", "--dry-run"), ("--sync",)):
+            result = self.run_sh("archive_change.sh", "demo", *flags)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout)["error_code"], "invalid_spec")
+            self.assertTrue((self.root / "specmark/changes/demo").exists())
+            self.assertFalse((self.root / "specmark/specs/auth-core/spec.md").exists())
 
     def test_archive_refuses_unfinished_without_flag(self):
         self.make_change("demo", tasks="- [x] [T001] [P0] a src/a.ts\n- [ ] [T002] [P0] b src/b.ts\n")
@@ -322,6 +404,15 @@ class CheckRefsTest(WorkspaceCase):
         self.assertIn("task-id-duplicate", checks)
         self.assertIn("task-priority", checks)
         self.assertIn("path-missing", checks)
+
+    def test_project_mode_scopes_one_change(self):
+        self.make_change("ok", tasks="- [ ] [T001] [P0] 登录 src/auth/login.ts\n")
+        self.make_change("bad", tasks="- [ ] [T1] [P9] handle edge cases\n")
+        base = [sys.executable, str(SCRIPTS / "check_refs.py"), "--project", str(self.root), "--json"]
+        for name, code in (("ok", 0), ("bad", 1), ("missing", 1), ("../ok", 2)):
+            with self.subTest(name=name):
+                r = subprocess.run(base + ["--change", name], capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, code, r.stdout + r.stderr)
 
     def test_project_mode_missing_dir_is_error(self):
         r = subprocess.run(

@@ -222,7 +222,7 @@ NEEDS_CLARIFICATION_RE = re.compile(r"^##\s+NEEDS CLARIFICATION\s*$")
 BLOCKED_TASK_RE = re.compile(r"^- \[~\]")
 
 
-def check_project(root: Path, verbose: bool = False) -> list[Finding]:
+def check_project(root: Path, verbose: bool = False, change: str | None = None) -> list[Finding]:
     """项目模式：对用户项目 specmark/changes/ 下的活动变更跑产物任务 lint。"""
     findings: list[Finding] = []
     changes_dir = root / "specmark" / "changes"
@@ -233,6 +233,10 @@ def check_project(root: Path, verbose: bool = False) -> list[Finding]:
 
     active = sorted(d for d in changes_dir.iterdir()
                     if d.is_dir() and not d.name.startswith("."))
+    if change is not None:
+        active = [d for d in active if d.name == change and not d.is_symlink()]
+        if not active:
+            return [Finding("ERROR", "unknown-change", change, "指定活动变更不存在或不是项目内目录")]
     if not active:
         findings.append(Finding("INFO", "no-active-changes", "-",
                                 "无活动变更，无产物可检查"))
@@ -507,9 +511,15 @@ def main(argv: list[str] | None = None) -> int:
                     help="用户项目根（含 specmark/changes/），运行产物任务 lint")
     ap.add_argument("--root", default=None,
                     help="[Deprecated] 等价 --skill-root；--root 的「项目根」语义已由 --project 承接")
+    ap.add_argument("--change", help="只检查指定活动变更（须与 --project 一起使用）")
     ap.add_argument("--json", action="store_true", help="JSON 格式输出")
     ap.add_argument("--verbose", action="store_true", help="输出 INFO 级发现")
     args = ap.parse_args(argv)
+
+    if args.change is not None and (
+        not args.project or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.change)
+    ):
+        ap.error("--change 需要 --project 及合法的变更名")
 
     if args.root and not args.skill_root:
         print("[WARN] --root 已弃用且语义易混淆：查 skill 仓库用 --skill-root，查用户项目用 --project；本次按 --skill-root 处理",
@@ -526,7 +536,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: 目录不存在: {root}", file=sys.stderr)
         return 2
 
-    findings = check_project(root, verbose=args.verbose) if mode == "project" \
+    findings = check_project(root, verbose=args.verbose, change=args.change) if mode == "project" \
         else check_all(root, verbose=args.verbose)
 
     # 过滤 INFO（除非 --verbose）；项目模式的 INFO（NEEDS CLARIFICATION / 阻塞任务）

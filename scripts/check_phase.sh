@@ -35,6 +35,7 @@ Subcommands:
   converge-readiness <name> 检查是否可进入 converge
   archive-readiness <name>  检查是否可归档
   complexity <name>         三档复杂度判定（simple/medium/complex）
+  plan <name>               只读检查并行分组、规格影响和验收证据
 
 Options:
   --root <dir>  项目根目录（任意参数位；默认：cwd 所在 git 仓库顶层，可用 SPECMARK_ROOT 覆盖）
@@ -49,7 +50,7 @@ err() { printf '[ERROR] %s\n' "$*" >&2; }
 [[ $# -ge 1 ]] || { usage; exit 2; }
 SUBCMD="$1"
 case "$SUBCMD" in
-  artifacts|tasks|converge-readiness|archive-readiness|complexity) ;;
+  artifacts|tasks|converge-readiness|archive-readiness|complexity|plan) ;;
   -h|--help) usage; exit 0 ;;
   *) err "未知子命令: $SUBCMD"; usage; exit 2 ;;
 esac

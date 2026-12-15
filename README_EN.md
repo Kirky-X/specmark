@@ -56,6 +56,7 @@ The deterministic scripts can also be called from the user project root (`$SKILL
 bash $SKILL/scripts/status.sh                            # Global status (--json optional)
 bash $SKILL/scripts/check_phase.sh tasks add-auth        # Task completion counts (JSON)
 python3 $SKILL/scripts/check_refs.py --project .         # Active-change artifact lint (placeholders / task IDs / priorities / path existence)
+python3 $SKILL/scripts/check_refs.py --project . --change <name>  # Check only the selected change
 ```
 
 Stage collaboration chain:

@@ -27,6 +27,10 @@ metadata:
 | `archive`  | 归档已完成变更（`--sync` 启用 delta spec 同步到主 specs）              | `references/archive.md`  |
 | `status`   | 只读查询活动变更与历史归档概览                                          | `references/status.md`   |
 
+> 并行与验收：中高风险方案可在 tasks.md 启用 [任务计划和验收门](references/task-plan.md)。`check_phase.sh plan <name>` 只读列出可并行任务、写入冲突及待复验证据，不派任务、不建 worktree。
+
+> 工程实践：关键需求的来源、任务和验收证据见 [工程实践参考](references/workflow-evidence.md)。
+
 > 深入参考：探索模式的 5 步系统法与深度研究子模式详见 `references/explore-examples.md`。
 > **需求变更协议**：change 目录已在、proposal 已成型而需求再变时，按 [`references/revision-protocol.md`](references/revision-protocol.md) 走修订（读全量 → 只改受影响 → 保留 Scope/Non-Goals/Deferred/Clarifications → 重发全量产物附「动了什么」一行），不重新 explore/clarify/propose；apply 中途的故障恢复走 [`references/troubleshooting.md`](references/troubleshooting.md)。
 
@@ -66,30 +70,12 @@ metadata:
 
 无显式声明时一律按 `code` 处理，脚本不做自动推断。
 
-## 调用示例
+## 授权边界
 
-```mermaid
-flowchart LR
-    subgraph 入口
-        U1["/specmark explore"]
-        U2["/specmark propose <name>"]
-        U3["/specmark apply"]
-        U4["/specmark"]
-    end
-
-    U1 --> E[/"explore → clarify → propose\n→ analyze → apply → converge"/]
-    U2 --> P[/"propose → analyze\n→ apply → converge"/]
-    U3 --> A[/"apply → converge"/]
-    U4 --> R["输出路由表\n等待用户选择"]
-
-    E --> ASK{{"提问下一步"}}
-    P --> ASK
-    A --> ASK
-
-    ASK -->|"归档"| AR[/"archive"/]
-    ASK -->|"新变更"| NP[/"propose"/]
-    ASK -->|"探索"| NE[/"explore"/]
-```
+- `explore`、`clarify`、`analyze`、`status` 不实施。仅探索时不自动产出提案。
+- `propose` 可写规格产物、运行只读分析；仅要求方案时，交付方案后停止。
+- 只有显式 `apply` 或用户明确授权“实施这份变更”才进入实施；分析通过、建议的下一命令、复杂度档位均不等于授权。归档、自动提交、推送和部署不是实施授权的默认组成部分。
+- 确认的问题只限真正阻塞的决策；不要在任务完成后强制追问泛泛的下一步。
 
 ## 执行流程
 
@@ -109,7 +95,7 @@ flowchart LR
    | apply | `$SKILL/scripts/check_phase.sh tasks <name>`（检查状态 + 显示进度，含阻塞与收敛轮数） |
    | converge | `$SKILL/scripts/check_phase.sh converge-readiness <name>`（验证 apply 完成） |
    | archive | `$SKILL/scripts/check_phase.sh artifacts <name>` + `$SKILL/scripts/check_phase.sh archive-readiness <name>` + `$SKILL/scripts/archive_change.sh`（执行归档） |
-   | analyze | `$SKILL/scripts/check_refs.py --project <project-root>`（产物任务 lint：占位符/ID 格式/路径存在性） |
+   | analyze | `$SKILL/scripts/check_refs.py --project <project-root> --change <name>`（产物任务 lint：占位符/ID 格式/路径存在性） |
    | status | `$SKILL/scripts/status.sh`（全局状态查询） |
 
 ## 子命令选用指南
@@ -126,7 +112,7 @@ flowchart LR
 | "当前状态 / 有哪些变更 / 进度如何"             | `status`   |
 | "我还没想好 / 先聊聊"                       | `explore`  |
 
-> **注意：** 自动链生效时，输入 `explore` 会依次自动执行 clarify → propose → analyze → apply → converge → 提问下一步。用户可在任意阶段发出新指令中断链路。
+> **注意：** 阶段衔接不得扩大用户请求的范围；探索、出方案、实施和归档分别遵守上面的授权边界。
 
 ## 阶段协作链路
 
@@ -152,43 +138,12 @@ flowchart LR
 
 ## 自动执行链
 
-阶段之间存在自动衔接。每个阶段完成时，自动启动下一个阶段，**不等待用户确认**：
+在用户授权范围内衔接，不需要重复确认；到达范围边界即停止。
 
-```mermaid
-flowchart TD
-    E[/"explore"/] -->|"有明确想法"| C[/"clarify"/]
-    E -->|"无明确方向"| UQ{{"AskUserQuestion"}}
-    C -->|"0 歧义，跳过"| P
-    C -->|"≤5 问题已答"| P[/"propose"/]
-    P --> D["创建 proposal + design + tasks + specs(长程)"]
-    D --> An[/"analyze"/]
-    An -->|"无 CRITICAL/HIGH"| Ap[/"apply"/]
-    An -->|"有 CRITICAL/HIGH"| CR{{"AskUserQuestion\n修复/跳过/查看"}}
-    CR --> Ap
-    Ap -->|"全部 - [x]"| Co[/"converge"/]
-    Ap -->|"PAUSE（阻塞）"| WAIT{{"等待用户决策"}}
-    Co -->|"无追加任务"| ASK{{"AskUserQuestion\n归档/新变更/探索/其他"}}
-    Co -->|"追加任务 → 回到 apply\n（循环 ≤ 3 次）"| Ap
-    Co -->|"循环 > 3 次"| STOP["硬规则强制停止\n展示 3 轮摘要"]
-
-    UQ -->|"用户选择"| E2["进入对应阶段"]
-    CR -->|"修复后继续"| P
-    CR -->|"跳过直接实施"| Ap
-    WAIT -->|"用户决策"| Ap
-    ASK -->|"归档"| Ar[/"archive"/]
-    ASK -->|"新变更"| P2[/"propose"/]
-    ASK -->|"继续探索"| E3[/"explore"/]
-
-    style E fill:#e8f5e9,stroke:#4caf50
-    style C fill:#e3f2fd,stroke:#2196f3
-    style P fill:#fff3e0,stroke:#ff9800
-    style An fill:#fce4ec,stroke:#e91e63
-    style Ap fill:#f3e5f5,stroke:#9c27b0
-    style Co fill:#e0f2f1,stroke:#009688
-    style Ar fill:#fafafa,stroke:#9e9e9e
-    style CR fill:#fff9c4,stroke:#fbc02d
-    style STOP fill:#ffebee,stroke:#f44336
-```
+- 探索 → 澄清：只在有高影响歧义时提问；需要写提案时须有用户指令。
+- 提案 → 分析：按复杂度运行只读分析。若无实施授权，报告方案与检查结果后停止。
+- 分析 → 实施：须有实施授权，且硬门禁通过；CRITICAL 必须修复，HIGH 需解决或由用户明确接受具体风险。
+- 实施 → 收敛：核对交付物与规格。范围内缺漏可补，超出范围只记录并停等决定。归档仍需明确指令。
 
 **手动调用仍有效。** 自动链不阻止用户显式调用任一子命令（如 `/specmark analyze` 独立运行）。
 
@@ -201,19 +156,14 @@ flowchart TD
 | explore → clarify | explore 未产出明确想法（开放式讨论、多方向并存）         | 不自动进 clarify；用 AskUserQuestion 问用户下一步                                            |
 | clarify → propose | clarify 仍有 4+ 未答分类                                 | 不自动进 propose；展示已捕获的澄清 + 未答分类，用 AskUserQuestion 补问或用默认值继续         |
 | propose → analyze | propose 产物创建失败（如目录写入错误）                   | 报错停止，不进 analyze；提示用户检查权限或路径                                               |
-| analyze → apply   | analyze 发现 CRITICAL 级问题                             | 暂停自动链；展示报告；用 AskUserQuestion 问：修复后继续 / 跳过直接实施 / 查看报告            |
+| analyze → apply   | analyze 发现 CRITICAL 级问题                             | 暂停自动链；展示报告；修复 CRITICAL 后重跑分析，不提供跳过选项            |
 | apply → converge  | apply 有任务被 PAUSE（阻塞/不清）                        | 不自动进 converge；展示暂停原因，等待用户决策                                                |
 | converge → 提问   | converge 追加任务后回到 apply，收敛轮数（脚本 `tasks` 输出的 `convergence_rounds` 计数）**> 3** 仍有新缺口 | **硬规则强制停止**；展示 3 轮摘要；用 AskUserQuestion 问用户：接受当前状态 / 手动介入 / 暂停 |
 | 任意阶段          | 用户在阶段执行中发出新指令                               | 立即停止当前阶段，响应用户新指令                                                             |
 
 > 更多工作流故障场景与恢复方法（apply 中途发现 design 有误、误归档回滚等）详见 `references/troubleshooting.md`。
 
-**链路终止后：** converge 完成后（或 apply 后无需 converge 时），主动向用户提问下一步操作，不结束对话。可用选项：
-
-- 归档此变更（`/specmark archive`）
-- 开始新变更
-- 继续探索其他方向
-- 其他操作
+**链路终止后：** 直接报告交付、验证、未完成项；没有必需决策时收尾。
 
 **用户可随时中断自动链。** 阶段执行中用户发出新指令时，立即停止当前阶段并响应用户。
 
@@ -231,7 +181,7 @@ propose 产物完成后**必须**调用 `check_phase.sh complexity <name>`（规
 
 | 档位 | 判定条件（脚本确定性计算） | 链路承载 |
 |------|---------------------------|----------|
-| **simple** | 任务数 ≤2 且模块数 ≤1 且非多域 | propose 后跳过 analyze/converge，直接 apply（clarify 已在第一段预判跳过） |
+| **simple** | 任务数 ≤2 且模块数 ≤1 且非多域 | 可略过独立 analyze/converge；有实施授权才 apply |
 | **medium** | 非 simple 且非 complex | `propose` → `analyze` → `apply` → `converge`（无 delta spec） |
 | **complex** | 任务数 ≥5 或模块数 ≥3 或 proposal Scope 跨多个能力域 | 完整链路 + 自动生成 delta spec（见 propose.md 4c） |
 

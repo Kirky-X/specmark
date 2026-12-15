@@ -54,6 +54,10 @@ TITLE_RE = re.compile(r"^#\s+(.+?)\s*$")
 DELETE_MARKER = "~~DELETE~~"
 
 
+class SpecFormatError(ValueError):
+    """规格结构有歧义，不能安全合并。"""
+
+
 class Spec:
     def __init__(self) -> None:
         self.title: str = ""  # 整行，如 "# Spec — references-consistency"
@@ -74,9 +78,31 @@ def _strip_blank_ends(lines: list[str]) -> list[str]:
     return out
 
 
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def structural_lines(lines: list[str]) -> list[str]:
+    """屏蔽围栏内的伪标题，但由原始行保存正文。"""
+    result = []
+    fence = ""
+    for line in lines:
+        marker = FENCE_RE.match(line)
+        if fence:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                fence = ""
+            result.append("")
+        elif marker:
+            fence = marker[1]
+            result.append("")
+        else:
+            result.append(line)
+    return result
+
+
 def parse_spec(path: Path) -> Spec:
     text = path.read_text(encoding="utf-8", errors="replace")
     lines = text.split("\n")
+    structure = structural_lines(lines)
     spec = Spec()
 
     n = len(lines)
@@ -84,15 +110,19 @@ def parse_spec(path: Path) -> Spec:
     while i < n and lines[i].strip() == "":
         i += 1
     if i < n:
-        m = TITLE_RE.match(lines[i])
+        m = TITLE_RE.match(structure[i])
         if m:
             spec.title = lines[i].rstrip()
             i += 1
 
     intro_start = i
-    while i < n and not SECTION_RE.match(lines[i]):
+    while i < n and not SECTION_RE.match(structure[i]):
         i += 1
     spec.intro = _strip_blank_ends(lines[intro_start:i])
+
+    for j in range(intro_start, i):
+        if REQ_HEADER_RE.match(structure[j]):
+            raise SpecFormatError(f"{path}:{j + 1}: 需求必须位于 Requirements 节")
 
     cur_section: str | None = None
     cur_body: list[str] = []
@@ -111,6 +141,8 @@ def parse_spec(path: Path) -> Spec:
     def flush_req() -> None:
         nonlocal cur_req_id, cur_req_title, cur_req_body
         if cur_req_id is not None:
+            if cur_req_id in spec.requirements:
+                raise SpecFormatError(f"{path}: 重复需求 {cur_req_id}")
             spec.requirements[cur_req_id] = {
                 "title": (cur_req_title or "").rstrip(),
                 "body": _strip_blank_ends(cur_req_body),
@@ -121,7 +153,7 @@ def parse_spec(path: Path) -> Spec:
 
     while i < n:
         line = lines[i]
-        m_sec = SECTION_RE.match(line)
+        m_sec = SECTION_RE.match(structure[i])
         if m_sec:
             if in_req:
                 flush_req()
@@ -131,8 +163,10 @@ def parse_spec(path: Path) -> Spec:
             cur_body = []
             i += 1
             continue
+        m_req = REQ_HEADER_RE.match(structure[i])
+        if m_req and not in_req:
+            raise SpecFormatError(f"{path}:{i + 1}: 需求 {m_req.group(1)} 不在 Requirements 节")
         if in_req:
-            m_req = REQ_HEADER_RE.match(line)
             if m_req:
                 flush_req()
                 cur_req_id = m_req.group(1)
@@ -276,8 +310,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     main_existed = main_path.is_file()
-    main_spec = parse_spec(main_path) if main_existed else Spec()
-    delta_spec = parse_spec(delta_path)
+    try:
+        main_spec = parse_spec(main_path) if main_existed else Spec()
+        delta_spec = parse_spec(delta_path)
+    except SpecFormatError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
     result = merge(main_spec, delta_spec, main_existed)
     out_text = emit(result)

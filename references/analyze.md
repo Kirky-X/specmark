@@ -4,6 +4,8 @@
 
 **定位**：可选，在 `propose` 之后、`apply` 之前。变更非平凡时使用（如触及 >1 个模块、多步任务、外部集成），值得二次审视。平凡变更跳过。
 
+**检查的是规格质量，不是实施结果。** 对关键范围检查来源、行为与任务能否互相定位，以及成功/失败条件是否写到可以验证；即使全部通过，也不得把实际实现标为通过。实施证据在 converge 核验，见 [工程实践参考](workflow-evidence.md)。
+
 **输入**：可选指定变更名。若省略，从上下文推断或用 Glob 工具列 `specmark/changes/*/` 目录（子目录名即变更名）。
 
 **Steps**
@@ -47,7 +49,7 @@
    在完成 6 个检测 pass 后，**必须**对用户项目跑确定性 lint（规则 3）：
 
    ```bash
-   python3 $SKILL/scripts/check_refs.py --project <project-root> --json
+   python3 $SKILL/scripts/check_refs.py --project <project-root> --change <name> --json
    ```
 
    项目模式检测本变更的产物：
@@ -88,7 +90,7 @@
 - **上限 50 个发现** —— 硬上限。超限 → 保留最高严重度，抑制其余并计数。
 - **用 specmark 术语** —— 发现引用 `proposal` / `design` / `tasks` / `specs`（不是 "plan" / "implementation"）。任务引用用 tasks.md 的 `T###` ID。
 - **不要凑数** —— 若某类无发现，省略；不要编造 LOW 发现填行。
-- **不阻塞 apply** —— analyze 是建议性的。用户可带未解决发现跑 apply；analyze 不阻塞。
+- **不授予实施权限** —— CRITICAL 必须修复，HIGH 需修复或由用户明确接受具体风险；分析通过也不能代替实施授权。
 - **可重跑** —— propose 重新生成产物后，可重跑 analyze 确认发现已清。
 
 **Fluid Workflow Integration**

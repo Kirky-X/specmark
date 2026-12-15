@@ -56,6 +56,7 @@ git clone https://github.com/Kirky-X/specmark && cd specmark
 bash $SKILL/scripts/status.sh                            # 全局状态（--json 可选）
 bash $SKILL/scripts/check_phase.sh tasks add-auth        # 任务完成计数（JSON）
 python3 $SKILL/scripts/check_refs.py --project .         # 活动变更产物 lint（占位符/任务 ID/优先级/路径存在性）
+python3 $SKILL/scripts/check_refs.py --project . --change <name>  # 只检查指定变更
 ```
 
 阶段协作链路：

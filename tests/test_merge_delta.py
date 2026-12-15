@@ -82,6 +82,23 @@ class MergeSemanticsTest(unittest.TestCase):
         # 稳定排序：R-auth-001 在 R-auth-003 前
         self.assertLess(out.index("R-auth-001"), out.index("R-auth-003"))
 
+    def test_duplicate_requirement_is_rejected(self):
+        delta = write_spec(self.dir / "delta.md", DELTA + "\n## Requirements\n\n### R-auth-001: 重复\n")
+        with self.assertRaisesRegex(mds.SpecFormatError, "重复需求"):
+            mds.parse_spec(delta)
+
+    def test_misplaced_requirement_is_rejected(self):
+        delta = write_spec(self.dir / "delta.md", DELTA.replace("## Requirements", "## DEPRECATED Requirements"))
+        with self.assertRaisesRegex(mds.SpecFormatError, "不在 Requirements"):
+            mds.parse_spec(delta)
+
+    def test_fenced_example_does_not_create_requirements(self):
+        sample = "\n```md\n## Notes\n### R-auth-001: 示例不是需求\n```\n"
+        delta = write_spec(self.dir / "delta.md", DELTA.replace("> Delta spec for change `demo`.", sample))
+        parsed = mds.parse_spec(delta)
+        self.assertEqual(parsed.requirements["R-auth-001"]["title"], "登录改版")
+        self.assertIn("### R-auth-001: 示例不是需求", parsed.intro)
+
     def test_idempotent_byte_identical(self):
         first = self._merge_once(None)
         merged = write_spec(self.dir / "merged.md", first)

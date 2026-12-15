@@ -120,9 +120,9 @@
 - 创建的产物列表及简短描述（含 specs/ 下的 delta spec 文件，若长程变更）
 - 自动衔接 analyze："已就绪。自动执行一致性分析…"
 
-analyze 完成后，展示结果并自动衔接下一步：
-- 无 CRITICAL/HIGH → "分析通过。自动开始实施…" → 进入 apply
-- 有 CRITICAL/HIGH → "发现 N 个问题。" → 展示报告 → 用 **AskUserQuestion 工具**问用户：修复后继续 / 直接开始实施 / 先看看报告
+analyze 完成后按用户授权范围交付：
+- 无 CRITICAL/HIGH → 若用户已授权实施，进入 apply；仅要求方案则直接交付，不实施。
+- 有 CRITICAL/HIGH → "发现 N 个问题。" → 展示报告 → 有 CRITICAL 先修复并重跑；HIGH 未解决时，只询问是否接受具体风险。
 
 **Guardrails**
 
@@ -247,6 +247,8 @@ tasks.md 用 **任务编写标准** 的 5 元素格式，按执行顺序列出�
 
 ## 任务编写标准
 
+中型和高风险变更：在现有产物中为关键需求保留稳定 ID，关联来源（用户决定或文档条目）、承担任务 `T###`、可复验的验收证据。关键设计决策在既有 Decision/Alternatives 段写取舍理由和触发复审的条件；小变更一行即可。无需给历史变更补新文件。涉及并行实施或必须做实测验收的变更，可在现有 tasks.md 定义 [任务计划和验收门](task-plan.md)。方法来源和样例见 [工程实践参考](workflow-evidence.md)。
+
 以下标准在编写 `tasks.md` 时适用。它们是强制性的；`apply` 和 `converge` 都假设任务符合它们。
 
 ### 1. 任务格式 — 交付物标识
@@ -325,7 +327,7 @@ tasks.md 用 **任务编写标准** 的 5 元素格式，按执行顺序列出�
 起草所有任务后，在宣布变更 apply-ready 前跑这三项检查。失败必须在交给 `apply` 前修复。其中第 2、3 项由确定性脚本承载（规则 3）：
 
 ```bash
-python3 $SKILL/scripts/check_refs.py --project <project-root>
+python3 $SKILL/scripts/check_refs.py --project <project-root> --change <name>
 ```
 
 脚本输出 ERROR 级发现必须清零才可进入 apply。
@@ -348,4 +350,4 @@ python3 $SKILL/scripts/check_refs.py --project <project-root>
   ```
 - `apply` 遇到与当前任务相关的 NEEDS CLARIFICATION 项时会暂停并提示用户；不静默选默认值。
 
-**交接说明**：propose 完成时，自动进入 `analyze` 执行一致性质量门。analyze 完成后再衔接 `apply` 或提示用户选择。
+**交接说明**：propose 完成时，自动进入 `analyze` 执行一致性质量门。analyze 后只有明确的实施授权才衔接 `apply`；否则交付结果后停止。

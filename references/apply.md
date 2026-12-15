@@ -8,6 +8,8 @@
 
 - `--auto-commit`：每完成一个任务（标记 `- [x]` 后）自动 `git commit`，消息形如 `feat(<change>): [T###] <任务描述简述>`，**只提交本任务改动的代码文件，不提交 `specmark/` 路径**（`tasks.md` 复选框翻转留在工作区——与「活动 changes 不入库、归档才保留」的约定兼容；`git add -f` 对抗用户 gitignore 意图，禁止）。**默认关闭**——不传时保持现有行为（不自动 commit，由用户自行决定提交节奏与粒度）。仅在仓库为 git 且当前可提交时生效；非 git 仓库静默跳过并告知用户。
 
+仅在显式调用 `apply` 或用户已明确授权实施当前变更时运行；发现影响范围变化则停在授权边界。
+
 **Steps**
 
 1. **选择变更**
@@ -183,7 +185,7 @@
 
 **检查（进入循环前全部必须通过）：**
 
-1. **占位符扫描** —— 由确定性脚本承载：跑 `python3 $SKILL/scripts/check_refs.py --project <project-root>`，`placeholder` ERROR 必须为零（propose.md §2 禁用短语清单）。
+1. **占位符扫描** —— 由确定性脚本承载：跑 `python3 $SKILL/scripts/check_refs.py --project <project-root> --change <name>`，`placeholder` ERROR 必须为零（propose.md §2 禁用短语清单）。
 2. **文件路径存在性** —— 同一脚本输出的 `path-missing` WARN 逐条确认：路径应由更早任务创建的可放行，否则规格不足。
 3. **隐藏依赖检查** —— 对每个任务 N，验证任务 N+1 所需确实由任务 N（或更早）产出。顺序执行意味着缺失依赖阻塞整条链。（语义判断，由 agent 承载。）
 4. **NEEDS CLARIFICATION 扫描** —— 同一脚本输出的 `needs-clarification` INFO 列出条目。若任一项影响早期任务，**现在**暴露给用户，在开始前，而非实施中途停滞。
@@ -197,6 +199,8 @@
 **成功时：** 宣布"关键审查通过"并前进到步骤 6。
 
 ## Git Worktree 隔离（非平凡变更推荐）
+
+并行前按 [任务计划和验收门](task-plan.md) 运行只读 plan；同一时刻只选一个未冲突的组。同组任务分配独立 worktree，协调者负责合并与统一验收，不让多个执行者同时更新同一份 tasks.md。
 
 对触及 **≥3 个文件**或跨多次会话的变更，考虑在步骤 6 前用 git worktree 隔离实施：
 
@@ -231,16 +235,7 @@ cd ../<change-name>-worktree
 1. 无追加任务 → 展示收敛结果，自动衔接下一步
 2. 有追加任务 → 展示追加的任务 → 自动回到 `apply` 关闭它们 → 再次 converge → 循环上限由脚本计数强制：每轮 converge 后跑 `bash $SKILL/scripts/check_phase.sh tasks <name>` 读 `convergence_rounds`，**> 3** 由 converge 强制停止并展示 3 轮摘要（与 converge.md、SKILL.md「自动链失败模式」表一致）
 
-**converge 彻底完成后，主动向用户提问下一步：**
-
-用 **AskUserQuestion 工具**问：
-
-- "归档此变更？"（→ `/specmark archive`）
-- "开始新变更？"（→ 新 propose）
-- "继续探索其他方向？"（→ explore）
-- "其他操作"
-
-不结束对话，等待用户指令。
+**converge 彻底完成后：** 汇报验证结果和未完成项。没有待决事项则直接收尾，不自动归档。
 
 **更新后的完成输出：**
 

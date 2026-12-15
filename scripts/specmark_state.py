@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+import specmark_plan
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 
 KEBAB_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -449,6 +451,13 @@ def _emit(payload: dict, human: list[str], quiet: bool) -> None:
             print(line, file=sys.stderr)
 
 
+def plan_report(cdir: Path, root: Path) -> dict:
+    try:
+        return specmark_plan.evaluate(cdir, root, _git_head(root))
+    except specmark_plan.PlanError as exc:
+        raise StateError("invalid_plan", str(exc), remedy="修正 tasks.md 中的 specmark-plan", exit_code=1) from exc
+
+
 def cmd_check(sub: str, name: str, root: Path, quiet: bool) -> int:
     validate_change_name(name)
     cdir = change_dir(root, name)
@@ -459,6 +468,11 @@ def cmd_check(sub: str, name: str, root: Path, quiet: bool) -> int:
             remedy=CHANGE_MISSING_REMEDY.format(name=name),
             exit_code=2,
         )
+
+    if sub == "plan":
+        report = plan_report(cdir, root)
+        _emit({"change": name, **report}, ["[INFO] 只读规划检查，不创建 worktree 或派发任务"], quiet)
+        return 0
 
     if sub == "artifacts":
         p = artifact_presence(cdir)
@@ -554,6 +568,12 @@ def cmd_check(sub: str, name: str, root: Path, quiet: bool) -> int:
                                  f" or archive with --allow-unfinished after user confirmation"}
             _emit(payload, ["[INFO] ✗ 缺失产物文件"], quiet)
             return 1
+        report = plan_report(cdir, root)
+        if not report["ready"]:
+            _emit({"change": name, **report, "reason": "acceptance_pending",
+                   "remedy": "复验受影响任务，并记录当前提交的结果"},
+                  ["[INFO] ✗ 实施勾选已完成，验收证据仍未通过"], quiet)
+            return 1
         payload = {"change": name, "ready": True, "total": stats.total}
         _emit(payload, ["[INFO] ✓ 所有任务完成且产物完整，可归档"], quiet)
         return 0
@@ -643,8 +663,12 @@ def _merge_delta_to(main_spec: Path, delta_spec: Path) -> str:
         sys.path.insert(0, merge_dir)
     import merge_delta_spec as mds
     main_existed = main_spec.is_file()
-    main_spec_obj = mds.parse_spec(main_spec) if main_existed else mds.Spec()
-    delta_obj = mds.parse_spec(delta_spec)
+    try:
+        main_spec_obj = mds.parse_spec(main_spec) if main_existed else mds.Spec()
+        delta_obj = mds.parse_spec(delta_spec)
+    except mds.SpecFormatError as exc:
+        raise StateError("invalid_spec", str(exc),
+                         remedy="修正规格节或重复需求 ID，再预览归档", exit_code=1) from exc
     return mds.emit(mds.merge(main_spec_obj, delta_obj, main_existed))
 
 
@@ -717,6 +741,11 @@ def cmd_archive(name: str, root: Path, sync: bool, date_override: str,
                 exit_code=1,
             )
 
+        report = plan_report(cdir, root)
+        if not report["ready"]:
+            names = ", ".join(report["blocked"])
+            raise StateError("acceptance_pending", f"验收证据未通过：{names}",
+                             remedy="检查 plan 输出，补齐当前版本证据及受影响任务", exit_code=1)
         commit_sha = _git_head(root)
 
         # sync 计划与合并：先全部合并到临时文件，全部成功后一次性原子替换（无部分写入）；
@@ -724,9 +753,12 @@ def cmd_archive(name: str, root: Path, sync: bool, date_override: str,
         sync_plan = _plan_sync(cdir, specs_root) if sync else []
         pending: list[tuple[Path, Path]] = []
         try:
-            if sync_plan and not dry_run:
-                for main_spec, delta, _cap in sync_plan:
-                    merged = _merge_delta_to(main_spec, delta)
+            merged_specs = [
+                (main_spec, _merge_delta_to(main_spec, delta))
+                for main_spec, delta, _cap in sync_plan
+            ]
+            if not dry_run:
+                for main_spec, merged in merged_specs:
                     main_spec.parent.mkdir(parents=True, exist_ok=True)
                     fd, tmpname = tempfile.mkstemp(dir=str(main_spec.parent),
                                                    prefix=main_spec.name + ".", suffix=".tmp")
@@ -913,7 +945,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_check = sub.add_parser("check", help="阶段完成确定性判定（check_phase.sh 入口）")
     p_check.add_argument("subcommand", choices=["artifacts", "tasks", "converge-readiness",
-                                                "archive-readiness", "complexity"])
+                                                "archive-readiness", "complexity", "plan"])
     p_check.add_argument("change")
     p_check.add_argument("--root", default=None)
     p_check.add_argument("--json", action="store_true", help="静默 stderr 人类摘要，stdout 恒为 JSON")
