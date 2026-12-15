@@ -29,6 +29,8 @@ metadata:
 
 > 并行与验收：中高风险方案可在 tasks.md 启用 [任务计划和验收门](references/task-plan.md)。`check_phase.sh plan <name>` 只读列出可并行任务、写入冲突及待复验证据，不派任务、不建 worktree。
 
+> 后续执行：多个 worktree 可用 [独立进度与断点续跑](references/worktree-run.md) 冻结批次、记录检查点、检查合并结果；工具不代理调度或 Git 合并。
+
 > 工程实践：关键需求的来源、任务和验收证据见 [工程实践参考](references/workflow-evidence.md)。
 
 > 深入参考：探索模式的 5 步系统法与深度研究子模式详见 `references/explore-examples.md`。

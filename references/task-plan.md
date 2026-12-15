@@ -35,6 +35,8 @@ bash "$SKILL/scripts/check_phase.sh" plan <name> --json
 - `conflicts` 列出共享路径的就绪任务，`waiting` 列出未完成或未通过门禁的依赖，`manual_scope` 是未声明写入面的任务。循环、未知依赖和越界路径直接报错。
 - `impacted` 是规格指纹已变化的任务及其依赖者。保留未受影响任务的历史证据；不能手改旧记录的指纹冒充复测。下游若也要求证据，重新测过上游不能顺带刷新下游。
 
+实际派发后按 [独立进度与断点续跑](worktree-run.md) 固化各 worktree 的批次。协调者先对账，再在合并后的同一版本重新验收。
+
 ## 记录证据
 
 实施后在块根增加 `candidate`（完整 Git 提交 SHA），在对应任务元数据中写 `evidence`：`command`（实际命令或操作）、`output`（实际结果摘要或可访问证据定位）、`result`（`pass` 或 `fail`）、`revision`（同一 SHA）、`fingerprint`（从本次 plan 的该任务取得）。没有运行不写 pass；不复制旧运行结果。实际验证用固定而干净的候选副本，运行后另存完整日志。
